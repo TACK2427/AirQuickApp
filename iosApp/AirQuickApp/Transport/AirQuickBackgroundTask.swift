@@ -154,7 +154,6 @@ final class AirQuickBackgroundTask: AirQuickBackgroundExecuting {
                     do { try BGTaskScheduler.shared.submit(request); completion(nil) }
                     catch { completion(error) }
                 }
-                                                             catch { completion(error) }
             }
         }
         #endif
