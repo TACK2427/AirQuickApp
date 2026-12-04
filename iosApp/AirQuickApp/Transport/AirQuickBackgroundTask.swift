@@ -148,11 +148,13 @@ final class AirQuickBackgroundTask: AirQuickBackgroundExecuting {
                     }
                 }
                 if #available(iOS 27.0, *) {
-                    BGTaskScheduler.shared.submitTaskRequest(request, completionHandler: completion)
+                    do { try BGTaskScheduler.shared.submit(request); completion(nil) }
+                    catch { completion(error) }
                 } else {
                     do { try BGTaskScheduler.shared.submit(request); completion(nil) }
                     catch { completion(error) }
                 }
+                                                             catch { completion(error) }
             }
         }
         #endif
