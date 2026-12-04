@@ -1,0 +1,82 @@
+# DRAFT — 未検証の下書き (2026-12-04 調査時点)
+# AirQuickApp を Mac なしで unsigned IPA にビルドする GitHub Actions ワークフロー案
+# 前提: リポジトリをフォークし、このファイルをフォークの .github/workflows/build-ipa.yml に置く
+# 根拠: README.ja.md の「ビルド」節 (Xcode / XcodeGen / JDK 21 が必要、
+#   ./scripts/generate-project.sh → xcodebuild) と scripts/build.sh
+#   (Simulator 向けは CODE_SIGNING_ALLOWED=NO を渡す作り。実機向けは
+#   DESTINATION='generic/platform=iOS' + DEVELOPMENT_TEAM 指定が例示されている)。
+#   ここでは署名なしビルドのため CODE_SIGNING_ALLOWED=NO を追加で渡す。
+# 注意:
+# - リポジトリに Releases / IPA 配布 / .github/workflows は存在しない (2026-12-04 確認)。
+# - このワークフロー自体は未実行・未検証。Runner の macOS / Xcode バージョンは
+#   実行時に Actions 側の既定に合わせて調整が必要な可能性がある。
+# - 【2026-12-04 20:50 JST 訂正】runs-on は macos-26 が必須。ソースが iOS 26 API
+#   の BGContinuedProcessingTask (AirQuickBackgroundTask.swift、@available(iOS 26.0, *))
+#   を使うため、コンパイルには iOS 26 SDK = Xcode 26 が要る。Xcode 26 は
+#   macOS 26 (Tahoe) 専用なので、旧案の macos-15 (Xcode 16 系) ではビルドできない。
+#   macos-26 ランナーは Apple Silicon で Xcode 26 系が既定 (2026-11 時点の報告では
+#   Xcode 26.6 が既定)。なお同ファイルには #available(iOS 27.0, *) の分岐もあり、
+#   実行時の xcodebuild -version で Xcode 26 で足りるかを確認すること。
+#   ツールチェーン (2026-12-04 一次資料で確認): Kotlin 2.4.20 / Compose 1.12.2 /
+#   Gradle 9.6.1 / JDK 21 / デプロイターゲット iOS 16.0 / Swift 5.0。
+# - unsigned IPA は LiveContainer への取り込み用 (LiveContainer は unsigned IPA を
+#   実行できる)。ただし LiveContainer ではゲストアプリの entitlement は
+#   ホストに引き継がれないため、HotspotConfiguration 権限は使えず、
+#   Android 転送用 Wi-Fi (DIRECT-〜) 経路は動かない見込み。同じ LAN 経路のみ
+#   動く可能性がある (未検証)。
+# - Hotspot 経路まで含めて正規に動かしたい場合は、SideStore / AltStore で
+#   自分の Apple ID で署名し直すルートが候補。無料アカウントで
+#   HotspotConfiguration + App Groups が有効化できるかは署名時に要確認。
+#   その場合は README の手順通り project.yml の DEVELOPMENT_TEAM /
+#   PRODUCT_BUNDLE_IDENTIFIER と entitlements の App Group を自分のものに
+#   書き換えてからビルドすること。
+
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Confirm Xcode 26 (iOS 26 SDK required)
+        run: |
+          sw_vers
+          ls /Applications | grep Xcode || true
+          xcodebuild -version
+          # 既定が Xcode 26 でない場合は、ログに出た Xcode_26.x.app に
+          # sudo xcode-select -s /Applications/Xcode_26.x.app/Contents/Developer
+          # で切り替えること。
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project and build (unsigned, device)
+        run: |
+          DESTINATION='generic/platform=iOS' ./scripts/build.sh \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY= \
+            -derivedDataPath .build/airquick-app/DerivedData
+
+      - name: Package unsigned IPA
+        run: |
+          APP=$(find .build/airquick-app/DerivedData/Build/Products/Debug-iphoneos -maxdepth 1 -name 'AirQuickApp.app' -print -quit)
+          test -n "$APP"
+          rm -rf Payload AirQuickApp-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -r AirQuickApp-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AirQuickApp-unsigned
+          path: AirQuickApp-unsigned.ipa
